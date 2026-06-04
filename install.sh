@@ -230,9 +230,11 @@ check_prerequisites() {
         errors=$((errors + 1))
     else
         log_success "Skills source directory found"
-        local skill_count
-        skill_count=$(find "${SKILLS_SOURCE_DIR}" -type f -name "*.md" | wc -l | tr -d ' ')
-        log_verbose "Found ${skill_count} skill files"
+        local skill_dir_count
+        local skill_file_count
+        skill_dir_count=$(find "${SKILLS_SOURCE_DIR}" -mindepth 1 -maxdepth 1 -type d -exec test -f "{}/SKILL.md" \; -print 2>/dev/null | wc -l | tr -d ' ')
+        skill_file_count=$(find "${SKILLS_SOURCE_DIR}" -mindepth 1 -maxdepth 1 -type f -name "*.md" 2>/dev/null | wc -l | tr -d ' ')
+        log_verbose "Found ${skill_dir_count} skill directory(ies) and ${skill_file_count} standalone skill file(s)"
     fi
 
     # Check write permissions for Claude directory
@@ -409,17 +411,77 @@ create_backup() {
 install_skills() {
     progress "Installing custom skills"
 
-    local skill_files
-    mapfile -t skill_files < <(find "${SKILLS_SOURCE_DIR}" -type f -name "*.md" 2>/dev/null || true)
+    # Find skill directories (directories containing SKILL.md)
+    local skill_dirs=()
+    while IFS= read -r -d '' skill_dir; do
+        skill_dirs+=("${skill_dir}")
+    done < <(find "${SKILLS_SOURCE_DIR}" -mindepth 1 -maxdepth 1 -type d -exec test -f "{}/SKILL.md" \; -print0 2>/dev/null || true)
 
-    if [[ ${#skill_files[@]} -eq 0 ]]; then
-        log_warning "No skill files found in ${SKILLS_SOURCE_DIR}"
+    # Find standalone .md files in the skills root directory
+    local standalone_files=()
+    while IFS= read -r -d '' skill_file; do
+        standalone_files+=("${skill_file}")
+    done < <(find "${SKILLS_SOURCE_DIR}" -mindepth 1 -maxdepth 1 -type f -name "*.md" -print0 2>/dev/null || true)
+
+    local total_count=$((${#skill_dirs[@]} + ${#standalone_files[@]}))
+
+    if [[ ${total_count} -eq 0 ]]; then
+        log_warning "No skills found in ${SKILLS_SOURCE_DIR}"
         return 0
     fi
 
-    log_info "Found ${#skill_files[@]} skill file(s) to install"
+    log_info "Found ${#skill_dirs[@]} skill directory(ies) and ${#standalone_files[@]} standalone skill file(s)"
 
-    for skill_file in "${skill_files[@]}"; do
+    # Install skill directories
+    for skill_dir in "${skill_dirs[@]}"; do
+        local skill_name
+        skill_name=$(basename "${skill_dir}")
+        local target_dir="${SKILLS_TARGET_DIR}/${skill_name}"
+
+        # Check if directory needs updating (compare SKILL.md files)
+        local needs_update=true
+        if [[ -d "${target_dir}" ]] && [[ -f "${target_dir}/SKILL.md" ]] && [[ -f "${skill_dir}/SKILL.md" ]]; then
+            if cmp -s "${skill_dir}/SKILL.md" "${target_dir}/SKILL.md"; then
+                # Also check if all files in source exist in target with same content
+                local files_match=true
+                while IFS= read -r -d '' src_file; do
+                    local rel_path="${src_file#${skill_dir}/}"
+                    local tgt_file="${target_dir}/${rel_path}"
+                    if [[ ! -f "${tgt_file}" ]] || ! cmp -s "${src_file}" "${tgt_file}"; then
+                        files_match=false
+                        break
+                    fi
+                done < <(find "${skill_dir}" -type f -print0)
+
+                if [[ "${files_match}" == "true" ]]; then
+                    needs_update=false
+                fi
+            fi
+        fi
+
+        if [[ "${needs_update}" == "false" ]]; then
+            log_success "Up to date: ${skill_name}/ (directory)"
+            SKIPPED_SKILLS+=("${skill_name}/ (directory)")
+            continue
+        fi
+
+        if [[ "${FLAG_DRY_RUN}" == "true" ]]; then
+            echo "  ${SYMBOL_ARROW} Would copy directory: ${skill_name}/"
+            INSTALLED_SKILLS+=("${skill_name}/ (directory)")
+            continue
+        fi
+
+        # Create target directory and copy all contents
+        if mkdir -p "${target_dir}" && rsync -a --delete "${skill_dir}/" "${target_dir}/"; then
+            log_success "Installed: ${skill_name}/ (directory)"
+            INSTALLED_SKILLS+=("${skill_name}/ (directory)")
+        else
+            log_error "Failed to install directory: ${skill_name}/"
+        fi
+    done
+
+    # Install standalone skill files
+    for skill_file in "${standalone_files[@]}"; do
         local skill_name
         skill_name=$(basename "${skill_file}")
         local target_file="${SKILLS_TARGET_DIR}/${skill_name}"
@@ -495,8 +557,12 @@ validate_installation() {
     # Validate skills
     local validated_skills=0
     for skill in "${INSTALLED_SKILLS[@]}"; do
-        local target_file="${SKILLS_TARGET_DIR}/${skill}"
-        if [[ -f "${target_file}" ]]; then
+        # Remove " (directory)" suffix if present for validation
+        local skill_clean="${skill% (directory)}"
+        local target_path="${SKILLS_TARGET_DIR}/${skill_clean}"
+
+        # Check if it's a directory or file
+        if [[ -d "${target_path}" ]] || [[ -f "${target_path}" ]]; then
             validated_skills=$((validated_skills + 1))
         fi
     done

@@ -11,6 +11,7 @@ Claude CLI installer with 6 specialized plugins and a multi-agent orchestration 
 | **VoltAgent Marketplace** | Access to 6 specialized plugin collections                        |
 | **6 Plugins**             | Backend dev, infrastructure, languages, QA/security, and more     |
 | **Swarm Skill**           | Multi-agent orchestration for complex problems (`/swarm` command) |
+| **Panel Review Skill**     | Multi-perspective code review using specialized agents (`/panel-review` command) |
 
 ## Prerequisites
 
@@ -158,12 +159,14 @@ dev-tools/
 ├── install.sh              # Installer script
 ├── README.md               # This file
 ├── skills/
-│   └── swarm/             # Swarm orchestration skill
-│       ├── SKILL.md       # Main workflow definition
-│       ├── AGENT_SELECTION.md
-│       ├── QUICK_REFERENCE.md
-│       ├── EXAMPLES.md
-│       └── README.md
+│   ├── swarm/              # Swarm orchestration skill
+│   │   ├── SKILL.md        # Main workflow definition
+│   │   ├── AGENT_SELECTION.md
+│   │   ├── QUICK_REFERENCE.md
+│   │   ├── EXAMPLES.md
+│   │   └── README.md
+│   └── panel-review/       # Multi-perspective code review skill
+│       └── SKILL.md        # Workflow definition
 └── .claude/settings.local.json
 ```
 
